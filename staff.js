@@ -2,6 +2,8 @@
 let staffUser=null,version=0,token='',accountList=[];
 
 const isSales=()=>staffUser?.role==='salesperson';
+const isMartStaff=()=>staffUser?.role==='mart-salesperson';
+const roleLabel=v=>v==='mart-salesperson'?'Mart salesperson':v;
 const main=document.querySelector('main'), access=$('access');
 async function api(path,data){try{return await DeviceStation.api(path,data)}catch(err){if(err.expired){document.querySelectorAll('dialog[open]').forEach(d=>d.close());await lock()}throw err}}
 function applyStationName(name){
@@ -37,7 +39,7 @@ async function lock(){
       }catch(err){f.querySelector('.err').textContent=err.message}finally{btn.disabled=false}};
   }catch{access.textContent='Browser storage is unavailable. Open this page in a normal browser window with site data enabled.'}
 }
-async function refresh(first=false){let s=await api('/state');applyStationName(s.stationName);staffUser=s.user;version=s.revision;rows=s.rows;if(!isSales())accountList=await api('/users');if(first)progressOwner='';if(first)page=isSales()?1:0;if(isSales())page=1;access.hidden=true;main.hidden=false;$('account').hidden=false;$('account').textContent='Sign out';$('identity').textContent=staffUser.name+' · '+staffUser.role;document.querySelector('footer').textContent='PKR · Litres · Saved on this station computer';render()}
+async function refresh(first=false){let s=await api('/state');applyStationName(s.stationName);staffUser=s.user;version=s.revision;rows=s.rows;if(!isSales()&&!isMartStaff())accountList=await api('/users');if(first)progressOwner='';if(first)page=isSales()?1:0;if(isSales())page=1;if(isMartStaff())page=3;if(first)martPane=isMartStaff()?'sale':'inventory';access.hidden=true;main.hidden=false;$('account').hidden=false;$('account').textContent='Sign out';$('identity').textContent=staffUser.name+' · '+roleLabel(staffUser.role);document.querySelector('footer').textContent='PKR · Litres · Saved on this station computer';render()}
 async function staffSave(next){await api('/ledger',{revision:version,rows:next});await refresh()}
 $('account').onclick=async()=>{await api('/logout',{});await lock()};
 
@@ -74,6 +76,7 @@ async function manageCompletedShift(id,deleting){
 
 function shiftControls(r){let photo=stage=>r[stage+'Photo']===false?'':'<button data-photo="'+E(r.id)+'" data-stage="'+stage+'">'+(stage==='opening'?'Opening photo':'Closing photo')+'</button>';return photo('opening')+(r.close===''?'<button data-close="'+E(r.id)+'">Close shift</button>':photo('closing'))}
 function staffLayout(){
+  if(isMartStaff()){$('nav').innerHTML='<button class="on" data-page="3">Mart</button>';return}
   if(!isSales())$('nav').insertAdjacentHTML('beforeend','<button data-page="8" class="'+(page===8?'on':'')+'">Users &amp; passwords</button>');
   if(page===8&&!isSales()){
     $('title').textContent='Users & passwords';$('sub').textContent='Manage sign-in and access on this station computer.';$('date').hidden=true;
@@ -174,21 +177,21 @@ async function drawAccounts(){
   const users=await api('/users');if(page!==8||!staffUser||isSales())return;
   accountList=users.sort((a,b)=>a.name.localeCompare(b.name));
   const items=accountList.map(u=>{
-    const allowed=staffUser.role==='admin'||u.role==='salesperson';
-    return [E(u.name),E(u.login),E(u.role),u.pending?'Pending approval':u.active?'Active':'Disabled','<button data-work="'+E(u.id)+'">Work record</button>',allowed?'<button data-edituser="'+E(u.id)+'">'+(u.pending?'Review request':'Edit')+'</button> <button data-resetuser="'+E(u.id)+'">Reset password</button>':'']
+    const allowed=staffUser.role==='admin'||['mart-salesperson','salesperson'].includes(u.role);
+    return [E(u.name),E(u.login),E(roleLabel(u.role)),u.pending?'Pending approval':u.active?'Active':'Disabled','<button data-work="'+E(u.id)+'">Work record</button>',allowed?'<button data-edituser="'+E(u.id)+'">'+(u.pending?'Review request':'Edit')+'</button> <button data-resetuser="'+E(u.id)+'">Reset password</button>':'']
   });
   $('view').innerHTML=panel('Station accounts',table(['Full name','Username','Role','Status','History','Actions'],items))
 }
 function newAccount(){
-  const roles=staffUser.role==='admin'?['salesperson','manager','admin']:['salesperson'];
-  const html=input('Full name','name','text','maxlength="100"')+input('Username','login','text','minlength="3" maxlength="60" autocomplete="off"')+choices('Role','role',roles.map(v=>[v,v]))+passwordFields();
+  const roles=staffUser.role==='admin'?['salesperson','mart-salesperson','manager','admin']:['salesperson','mart-salesperson'];
+  const html=input('Full name','name','text','maxlength="100"')+input('Username','login','text','minlength="3" maxlength="60" autocomplete="off"')+choices('Role','role',roles.map(v=>[v,roleLabel(v)]))+passwordFields();
   dialog('Create staff account',html,'Create account',async b=>{checkPasswords(b);await api('/users',b);await drawAccounts()})
 }
 function accountAction(id,reset){
   const user=accountList.find(u=>u.id===id);if(!user)return;
   const self=user.id===staffUser.id;
-  const roles=staffUser.role==='admin'&&!self?['salesperson','manager','admin']:[user.role];
-  const fields=reset?passwordFields():input('Full name','name','text','maxlength="100"')+choices('Role','role',roles.map(v=>[v,v]))+choices('Status','status',(self?['Active']:['Active','Disabled']).map(v=>[v,v]));
+  const roles=staffUser.role==='admin'&&!self?['salesperson','mart-salesperson','manager','admin']:staffUser.role==='manager'&&!self?['salesperson','mart-salesperson']:[user.role];
+  const fields=reset?passwordFields():input('Full name','name','text','maxlength="100"')+choices('Role','role',roles.map(v=>[v,roleLabel(v)]))+choices('Status','status',(self?['Active']:['Active','Disabled']).map(v=>[v,v]));
   const d=dialog(reset?'Reset staff password':'Edit staff account','<p class="wide">'+E(user.name)+' · '+E(user.login)+'</p>'+fields,reset?'Save new password':'Save changes',async b=>{
     if(reset)checkPasswords(b);
     await api('/account',{...b,action:reset?'password':'edit',active:b.status==='Active',id:user.id,login:user.login,generation:user.generation});

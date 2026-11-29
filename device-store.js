@@ -40,15 +40,15 @@ const DeviceStation=(()=>{
     return transaction(['users'],'readwrite',async s=>{
       const actor=await verify(s),store=s('users'),target=await result(store.get(username(b.login)));
       assert(target&&target.id===b.id,'Account unavailable. Refresh the user list.');
-      assert(actor.role==='admin'||(actor.role==='manager'&&target.role==='salesperson'),'You cannot manage this account.');
+      assert(actor.role==='admin'||(actor.role==='manager'&&['salesperson','mart-salesperson'].includes(target.role)),'You cannot manage this account.');
       assert((target.generation||0)===b.generation,'The account changed. Refresh the user list.');
       if(replacement)Object.assign(target,replacement);
       else {
         assert(b.action==='edit','Unknown account action.');
         const name=String(b.name||'').trim();
         assert(name&&name.length<=100,'Enter a full name of up to 100 characters.');
-        assert(['admin','manager','salesperson'].includes(b.role)&&typeof b.active==='boolean','Select a valid role and status.');
-        assert(actor.role==='admin'||b.role==='salesperson','Managers may manage salesperson profiles only.');
+        assert(['admin','manager','salesperson','mart-salesperson'].includes(b.role)&&typeof b.active==='boolean','Select a valid role and status.');
+        assert(actor.role==='admin'||['salesperson','mart-salesperson'].includes(b.role),'Managers may manage salesperson profiles only.');
         if(actor.id===target.id)assert(b.active&&b.role===actor.role,'Keep your own role and account active.');
         Object.assign(target,{name,role:b.role,active:b.active,pending:false});
       }
@@ -109,9 +109,10 @@ const DeviceStation=(()=>{
   async function api(path,b){
     if(path==='/logout'){current=null;return}
     assert(current,'Please sign in.');if(path==='/account')return manage(b);
-    const lead=current.role!=='salesperson';
+    const lead=['admin','manager'].includes(current.role),martOnly=current.role==='mart-salesperson';
+    if(martOnly)assert(['/state','/mart-sale'].includes(path),'Mart access only.');
     if(path==='/users'){assert(lead,'Manager access required.');
-      if(b){assert(b.role==='salesperson'||(current.role==='admin'&&['manager','admin'].includes(b.role)),'Role unavailable.');const user=await makeUser(b,b.role);
+      if(b){assert(['salesperson','mart-salesperson'].includes(b.role)||(current.role==='admin'&&['manager','admin'].includes(b.role)),'Role unavailable.');const user=await makeUser(b,b.role);
         await transaction(['users'],'readwrite',async s=>{await verify(s);assert(!await result(s('users').get(user.login)),'Username already exists.');s('users').add(user,user.login)})}
       return transaction(['users'],'readonly',async s=>{await verify(s);return (await result(s('users').getAll())).map(visible)})}
     const write=b!==undefined||path==='/state';
@@ -120,7 +121,7 @@ const DeviceStation=(()=>{
       assert(state,'Set up this station first.');
       if(!state.profileSchema){upgradeRecords(state.rows);state.profileSchema=1;state.revision++;s('ledger').put(state,'station')}
       if(path==='/station-name'){assert(current.role==='admin','Administrator access required.');s('ledger').put(validName(b.name),'station-name');return}
-      if(path==='/state')return {stationName:(await result(s('ledger').get('station-name')))||'Forecourt',revision:state.revision,user:current,rows:lead?state.rows:state.rows.filter(r=>r.type==='Nozzle'||r.owner===current.id).map(({cost,...r})=>r)};
+      if(path==='/state')return {stationName:(await result(s('ledger').get('station-name')))||'Forecourt',revision:state.revision,user:current,rows:lead?state.rows:martOnly?state.rows.filter(r=>['Mart','Mart item','Mart count'].includes(r.type)):state.rows.filter(r=>r.type==='Nozzle'||r.owner===current.id).map(({cost,...r})=>r)};
       if(path.startsWith('/photo/')){const [, ,id,stage]=path.split('/'),r=state.rows.find(x=>x.id===id);
         assert(r&&(lead||r.owner===current.id),'Photo unavailable.');const photo=await result(s('photos').get(id+'/'+stage));assert(photo,'Photo unavailable.');return photo}
       if(path==='/edit-completed'||path==='/delete-completed'){
@@ -150,6 +151,19 @@ const DeviceStation=(()=>{
           }
         }
         validate(state.rows);
+      }else if(path==='/mart-sale'){
+        assert(lead||martOnly,'Mart access required.');
+        assert(b.revision===state.revision,'Station records changed. Reload and check the sale.');
+        const products=new Map(state.rows.filter(r=>r.type==='Mart item').map(p=>[p.id,p]));
+        const lines=b.lines.map(l=>{
+          const p=products.get(l.item);assert(p,'Unknown product.');
+          return {item:p.id,name:p.name,qty:l.qty,price:p.price};
+        });
+        const sale=martMoney(sum(lines,l=>martMoney(l.qty*l.price)));
+        const number=state.rows.reduce((n,r)=>Math.max(n,Number(r.receiptNo)||0),0)+1;
+        const receipt={id:crypto.randomUUID(),type:'Mart',date:b.date,name:'Cash sale',movement:'sale',lines,sale,buy:0,opening:0,paid:0,cash:0,tendered:b.tendered,cashier:current.name,receiptNo:number};
+        state.rows.push(receipt);validate(state.rows);
+        state.revision++;s('ledger').put(state,'station');return receipt;
       }else if(path==='/ledger'){
         assert(lead&&b.revision===state.revision,'Refresh the ledger before saving.');validate(b.rows);
         const old=new Map(state.rows.filter(r=>r.owner).map(r=>[r.id,JSON.stringify(r)]));
@@ -209,7 +223,7 @@ const DeviceStation=(()=>{
   }
   async function restore(b){
     assert(current?.role==='admin','Administrator access required.');assert(b.format==='forecourt-device-1'&&Array.isArray(b.users)&&Array.isArray(b.photos),'Select a full station backup.');upgradeRecords(b.rows);validate(b.rows);
-    assert(b.users.some(u=>u.role==='admin'&&u.active!==false)&&b.users.every(u=>typeof u.id==='string'&&typeof u.login==='string'&&['admin','manager','salesperson'].includes(u.role)&&/^[a-f0-9]{64}$/.test(u.hash)&&/^[a-f0-9]{32}$/.test(u.salt)),'Invalid account backup.');
+    assert(b.users.some(u=>u.role==='admin'&&u.active!==false)&&b.users.every(u=>typeof u.id==='string'&&typeof u.login==='string'&&['admin','manager','salesperson','mart-salesperson'].includes(u.role)&&/^[a-f0-9]{64}$/.test(u.hash)&&/^[a-f0-9]{32}$/.test(u.salt)),'Invalid account backup.');
     const photos=new Map(b.photos.map(([k,v])=>{assert(typeof k==='string'&&v.startsWith('data:image/jpeg;base64,'),'Invalid photo backup.');return [k,new Blob([Uint8Array.from(atob(v.slice(23)),c=>c.charCodeAt(0))],{type:'image/jpeg'})]}));
     for(const r of b.rows.filter(r=>r.owner))assert(b.users.some(u=>u.id===r.owner)&&(r.openingPhoto===false||photos.has(r.id+'/opening'))&&(r.close===''||r.closingPhoto===false||photos.has(r.id+'/closing')),'Backup is missing staff or photos.');
     await transaction(stores,'readwrite',async s=>{await verify(s);const old=await result(s('ledger').get('station'));for(const n of stores)s(n).clear();s('ledger').put(validName(b.stationName??'Forecourt'),'station-name');for(const u of b.users)s('users').add(u,u.login);for(const [k,v] of photos)s('photos').add(v,k);s('ledger').put({revision:old.revision+1,profileSchema:1,rows:b.rows},'station')});current=null

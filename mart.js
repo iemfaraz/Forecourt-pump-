@@ -44,11 +44,27 @@ function martMove(movement,name,lines,paid=0){
   const total=martMoney(sum(lines,l=>martMoney(l.price*l.qty)));
   return {id:crypto.randomUUID(),type:'Mart',date:date(),name,movement,lines,sale:movement==='sale'?total:0,buy:movement==='receipt'?total:0,opening:movement==='opening'?total:0,paid,cash:0};
 }
+let martPane='inventory';
+function openMartTab(name){if(martPane===name)return;martPane=name;render()}
+function martTabs(){
+  const buttons=[['sale','New sale'],['inventory',isMartStaff()?'Receipts':'Inventory & receipts']];
+  return '<div class="actions" aria-label="Mart sections">'+buttons.map(([key,label])=>'<button class="btn '+(martPane===key?'primary':'')+'" data-mart-tab="'+key+'" aria-pressed="'+(martPane===key)+'">'+label+'</button>').join(' ')+'</div>';
+}
+function receiptNumber(r){
+  if(r.receiptNo)return 'M-'+String(r.receiptNo).padStart(5,'0');
+  const ids=get('Mart').filter(x=>x.movement==='sale'&&!x.receiptNo&&x.id!==r.id).map(x=>x.id.replaceAll('-',''));
+  const key=r.id.replaceAll('-','');let len=8;
+  while(len<key.length&&ids.some(id=>id.startsWith(key.slice(0,len))))len++;
+  return 'L-'+key.slice(0,len).toUpperCase();
+}
+function martReceipts(){
+  return panel('Sales receipts · '+E(date()),table(['Receipt','Cashier','Total PKR',''],get('Mart').filter(r=>r.movement==='sale'&&r.date===date()).reverse().map(r=>[E(receiptNumber(r)),E(r.cashier||''),fmt(r.sale),'<button data-receipt="'+E(r.id)+'">View receipt</button>']),'No sales recorded for this date.'));
+}
 function martView(d,p){
   const products=martItems(),stock=martStock(rows,date()),entries=get('Mart').filter(r=>r.date===date());
   return '<div class="cards">'+card('Sales · PKR',fmt(d.mart))+card('Units on hand',fmt(sum(products,r=>stock.get(r.id)||0)))+card('Products',fmt(products.length))+card('Mart cash · PKR',fmt(p.martcash))+'</div>'+
     panel('Inventory','<div class="actions mart-tools"><button class="btn" data-mart="product">Add product</button><button class="btn" data-mart="receipt">Receive stock</button><label>Find product<input id="martSearch" type="search" placeholder="Name or barcode"></label></div>'+table(['Product','Barcode / QR value','On hand','Unit cost · PKR','Sale price · PKR','Stock status',''],products.map(r=>[E(r.name),E(r.code),fmt(stock.get(r.id)||0),fmt(r.cost),fmt(r.price),(stock.get(r.id)||0)===0?'Out of stock':(stock.get(r.id)||0)<=r.reorder?'Low · reorder':'In stock','<button data-count="'+E(r.id)+'">Adjust stock</button> <button data-product="'+E(r.id)+'">Edit</button> <button data-label="'+E(r.id)+'">Print labels</button>']),'Add a product to begin.'))+
-    panel('Transactions · '+E(date()),table(['Description','Items','Sales · PKR','Purchases · PKR','Paid · PKR',''],entries.map(r=>[E(r.name),r.lines?fmt(sum(r.lines,l=>l.qty)):'—',fmt(r.sale),fmt(r.buy),fmt(r.paid),r.lines?'<button data-receipt="'+E(r.id)+'">View details</button>':edit(r)]),'No transactions on this date.')+'<button class="btn" data-mart="legacy">Add ledger adjustment</button>')+
+    panel('Transactions · '+E(date()),table(['Description','Items','Sales · PKR','Purchases · PKR','Paid · PKR',''],entries.map(r=>[E(r.name)+(r.movement==='sale'?' · '+E(receiptNumber(r)):''),r.lines?fmt(sum(r.lines,l=>l.qty)):'—',fmt(r.sale),fmt(r.buy),fmt(r.paid),r.lines?'<button data-receipt="'+E(r.id)+'">View details</button>':edit(r)]),'No transactions on this date.')+'<button class="btn" data-mart="legacy">Add ledger adjustment</button>')+
     panel('Stock adjustments · '+E(date()),table(['Product','Reason','Before','After','Change','Recorded by'],get('Mart count').filter(r=>r.date===date()).map(r=>{const l=r.lines[0];return [E(l.name),E(r.reason),fmt(l.before),fmt(l.after),fmt(martDelta(r,l)),E(r.actor)]}),'No stock adjustments on this date.'))+
     panel('Supplier balances',table(['Supplier','Remaining PKR'],groups(get('Mart').filter(r=>r.date<=date()&&(r.buy||r.paid)),r=>r.buy-r.paid),'No balances recorded.'));
 }
@@ -91,12 +107,13 @@ function martLabels(p){
   };
 }
 
-function martCheckout(receiving=false){
-  const products=martItems();if(!products.length){martProduct();return}
+function martCheckout(receiving=false,mount){
+  const products=martItems();if(!products.length){if(mount)mount.insertAdjacentHTML('beforeend',isMartStaff()?'<p>Ask a manager to add products to inventory.</p>':'<button class="btn" data-mart="product">Add first product</button>');else martProduct();return}
   const cart=new Map(),stock=martStock(rows,date()),options=products.map(p=>'<option value="'+E(p.id)+'">'+E(p.name)+' · '+E(p.code)+'</option>').join('');
-  const html='<div class="wide"><label>Scan barcode or QR<input name="scan" autocomplete="off" placeholder="Scan, or type code and press Enter"></label><label>Choose product<select name="item">'+options+'</select></label><div class="actions"><button type="button" class="btn" data-add-line>Add product</button><button type="button" class="btn" data-camera>Scan with camera</button></div><video hidden playsinline muted style="max-width:100%"></video><p data-scan-status role="status"></p><div data-cart></div><h3 data-total></h3></div>'+
+  const picker=receiving?'<label>Scan barcode or QR<input name="scan" autocomplete="off" placeholder="Scan, or type code and press Enter"></label><label>Choose product<select name="item">'+options+'</select></label><div class="actions"><button type="button" class="btn" data-add-line>Add product</button></div>':'<label>Find an item<input type="search" name="scan" autocomplete="off" placeholder="Product name, barcode or QR value"></label><div data-matches class="actions"></div>';
+  const html='<div class="wide">'+picker+'<div class="actions"><button type="button" class="btn" data-camera>Scan with camera</button></div><video hidden playsinline muted style="max-width:100%"></video><p data-scan-status role="status"></p><div data-cart></div><h3 data-total></h3></div>'+
     (receiving?input('Supplier','supplier')+input('Amount paid (PKR)','paid','number','min="0" step=".01" value="0"'):'<label>Cash received (PKR)<input name="tendered" type="number" min="0" step=".01" placeholder="Exact amount"></label><p data-change aria-live="polite"></p>');
-  const d=dialog(receiving?'Receive mart stock':'Mart checkout',html,receiving?'Save stock receipt':'Complete cash sale',async b=>{
+  async function complete(b){
     if(!cart.size)throw Error('Add at least one product.');
     const lines=Array.from(cart,([item,line])=>({item,...line}));
     const transaction=martMove(receiving?'receipt':'sale',receiving?b.supplier.trim():'Cash sale',lines,receiving?+b.paid:0);
@@ -106,9 +123,21 @@ function martCheckout(receiving=false){
       transaction.cashier=staffUser.name;
       if(transaction.tendered<transaction.sale)throw Error('Cash received is below the sale total.');
     }
+    if(!receiving){
+      const receipt=await api('/mart-sale',{revision:version,date:transaction.date,lines,tendered:transaction.tendered});
+      await refresh();martDetails(receipt);return;
+    }
     const next=rows.map(p=>receiving&&p.type==='Mart item'&&cart.has(p.id)?{...p,cost:cart.get(p.id).price}:p);
     await save([...next,transaction]);
-  });
+  }
+  const d=mount||dialog('Receive mart stock',html,'Save stock receipt',complete);
+  if(mount){
+    d.insertAdjacentHTML('beforeend','<form><div class="grid">'+html+'</div><p class="err" role="alert"></p><button class="btn primary">Complete cash sale</button></form>');
+    d.querySelector('form').onsubmit=async e=>{
+      e.preventDefault();const f=e.currentTarget,btn=f.querySelector('.primary');btn.disabled=true;
+      try{await complete(Object.fromEntries(new FormData(f)))}catch(err){f.querySelector('.err').textContent=err.message}finally{btn.disabled=false}
+    };
+  }
   const scan=d.querySelector('[name=scan]'),status=d.querySelector('[data-scan-status]');
   function total(){
     const amount=martMoney(sum([...cart.values()],l=>martMoney(l.qty*l.price)));
@@ -126,24 +155,39 @@ function martCheckout(receiving=false){
     if(!p){status.textContent='Unknown code. Add the product to inventory first.';return}
     const line=cart.get(p.id)||{name:p.name,qty:0,price:receiving?p.cost:p.price};
     if(!receiving&&line.qty+1>(stock.get(p.id)||0)){status.textContent='Insufficient stock for '+p.name+'.';return}
-    line.qty++;cart.set(p.id,line);status.textContent=p.name+' added.';draw();scan.value='';scan.focus();
+    line.qty++;cart.set(p.id,line);status.textContent=p.name+' added.';draw();scan.value='';if(matches)matches.replaceChildren();scan.focus();
   }
-  scan.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();add(products.find(p=>p.code===scan.value.trim()));scan.select()}};
-  d.querySelector('[data-add-line]').onclick=()=>add(products.find(p=>p.id===d.querySelector('[name=item]').value));
+  const matches=d.querySelector('[data-matches]');
+  function hits(){
+    const q=scan.value.trim().toLowerCase();
+    return q?products.filter(p=>p.code.toLowerCase().includes(q)||p.name.toLowerCase().includes(q)):[];
+  }
+  if(matches){
+    scan.oninput=()=>{const found=hits();matches.innerHTML=found.slice(0,20).map(p=>'<button type="button" class="btn" data-match="'+E(p.id)+'">'+E(p.name)+' · '+E(p.code)+' · PKR '+fmt(p.price)+'</button>').join(' ');status.textContent=scan.value.trim()&&!found.length?'No matching products.':''};
+    matches.onclick=e=>{if(e.target.dataset.match)add(products.find(p=>p.id===e.target.dataset.match))};
+  }
+  scan.onkeydown=e=>{
+    if(e.key!=='Enter')return;e.preventDefault();
+    const exact=products.find(p=>p.code===scan.value.trim()),found=hits();
+    if(!exact&&!receiving&&found.length>1){status.textContent='Choose a matching product.';return}
+    add(exact||(!receiving&&found.length===1?found[0]:null));scan.select();
+  };
+  if(receiving)d.querySelector('[data-add-line]').onclick=()=>add(products.find(p=>p.id===d.querySelector('[name=item]').value));
   d.querySelector('[data-cart]').oninput=e=>{const id=e.target.dataset.qty||e.target.dataset.price;if(id){cart.get(id)[e.target.dataset.qty?'qty':'price']=Number(e.target.value);total()}};
   d.querySelector('[data-cart]').onclick=e=>{if(e.target.dataset.drop){cart.delete(e.target.dataset.drop);draw()}};
   let stream,timer,attempt=0;const video=d.querySelector('video'),camera=d.querySelector('[data-camera]');
   function stop(){attempt++;clearTimeout(timer);stream?.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;video.hidden=true;camera.textContent='Scan with camera'}
   d.addEventListener('close',stop);
+  if(mount){const observer=new MutationObserver(()=>{if(!d.isConnected){stop();observer.disconnect()}});observer.observe($('view'),{childList:true})}
   camera.onclick=async()=>{
     if(stream){stop();return}
     if(!window.BarcodeDetector||!navigator.mediaDevices?.getUserMedia){status.textContent='Use a USB/Bluetooth scanner, enter the code, or choose the product on this browser.';return}
     const n=++attempt;camera.disabled=true;
     try{
       const detector=new BarcodeDetector();const media=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'}}});
-      if(n!==attempt||!d.open){media.getTracks().forEach(t=>t.stop());return}
+      if(n!==attempt||!d.isConnected){media.getTracks().forEach(t=>t.stop());return}
       stream=media;video.srcObject=stream;video.hidden=false;await video.play();camera.textContent='Stop camera';
-      async function detect(){if(n!==attempt||!d.open)return;try{const hits=await detector.detect(video);if(n!==attempt)return;if(hits.length){stop();add(products.find(p=>p.code===hits[0].rawValue));return}timer=setTimeout(detect,200)}catch{stop();status.textContent='Camera scan unavailable. Enter the product code.'}}
+      async function detect(){if(n!==attempt||!d.isConnected)return;try{const hits=await detector.detect(video);if(n!==attempt)return;if(hits.length){stop();add(products.find(p=>p.code===hits[0].rawValue));return}timer=setTimeout(detect,200)}catch{stop();status.textContent='Camera scan unavailable. Enter the product code.'}}
       detect();
     }catch{stop();status.textContent='Camera unavailable. Use the scanner field or choose a product.'}finally{camera.disabled=false}
   };
@@ -154,13 +198,16 @@ function martDetails(r){
   document.body.append(d);d.onclose=()=>d.remove();d.querySelector('button').onclick=()=>d.close();
   if(r.movement==='sale'){
     const title=d.querySelector('h2');title.textContent=$('stationBrand').textContent+' · Sales receipt';
-    title.insertAdjacentHTML('afterend','<p>Receipt '+E(r.id)+'<br>'+E(r.cashier||'')+'</p>');
+    title.insertAdjacentHTML('afterend','<p>Receipt '+E(receiptNumber(r))+'<br>'+E(r.cashier||'')+'</p>');
     if(r.tendered!==undefined)d.querySelector('button').insertAdjacentHTML('beforebegin','<p>Cash received · PKR '+fmt(r.tendered)+'<br>Change · PKR '+fmt(martMoney(r.tendered-r.sale))+'</p>');
+    const paper=document.createElement('label');paper.textContent='Printer paper ';
+    paper.innerHTML+='<select><option value="72">80 mm roll</option><option value="48">58 mm roll</option><option value="175">Standard sheet</option></select>';
+    d.append(paper);
     const print=document.createElement('button');print.className='btn primary';print.textContent='Print receipt';d.append(print);print.onclick=()=>{
       d.querySelector('iframe')?.remove();const frame=document.createElement('iframe');frame.style.cssText='position:fixed;left:-200vw';d.append(frame);
-      const doc=frame.contentDocument;doc.title='Mart receipt '+r.id;const style=doc.createElement('style');style.textContent='body{font:12px sans-serif;max-width:80mm;margin:auto}table{width:100%;border-collapse:collapse}th,td{padding:3px;text-align:left}p,td{overflow-wrap:anywhere}';doc.head.append(style);
-      for(const node of d.children)if(!node.matches('button,iframe'))doc.body.append(doc.importNode(node,true));
-      frame.contentWindow.print();
+      const doc=frame.contentDocument;doc.title='Mart receipt '+receiptNumber(r);const style=doc.createElement('style');style.textContent='@page{margin:2mm}body{font:11px sans-serif;width:100%;max-width:'+paper.querySelector('select').value+'mm;margin:0 auto}h2{font-size:15px}tr{break-inside:avoid}table{width:100%;border-collapse:collapse}th,td{padding:3px;text-align:left}p,td{overflow-wrap:anywhere}';doc.head.append(style);
+      for(const node of d.children)if(!node.matches('button,iframe,label'))doc.body.append(doc.importNode(node,true));
+      frame.contentWindow.focus();frame.contentWindow.print();
     };
   }
   d.showModal();
@@ -168,6 +215,8 @@ function martDetails(r){
 document.addEventListener('click',e=>{
   if(page!==3||!staffUser||isSales())return;
   const el=e.target;
+  if(el.dataset.martTab)openMartTab(el.dataset.martTab);
+  if(isMartStaff()&&!el.dataset.receipt)return;
   if(el.dataset.mart==='product')martProduct();
   if(el.dataset.mart==='receipt')martCheckout(true);
   if(el.dataset.mart==='legacy')show('Mart');
@@ -179,4 +228,3 @@ document.addEventListener('click',e=>{
 document.addEventListener('input',e=>{if(e.target.id==='martSearch'){
   const q=e.target.value.toLowerCase();for(const row of e.target.closest('section').querySelectorAll('tbody tr'))row.hidden=!row.textContent.toLowerCase().includes(q);
 }});
-
