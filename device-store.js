@@ -160,15 +160,16 @@ const DeviceStation=(()=>{
           return {item:p.id,name:p.name,qty:l.qty,price:p.price};
         });
         const sale=martMoney(sum(lines,l=>martMoney(l.qty*l.price)));
-        const number=state.rows.reduce((n,r)=>Math.max(n,Number(r.receiptNo)||0),0)+1;
+        const number=state.rows.reduce((n,r)=>Math.max(n,Number(r.receiptNo)||0),state.lastMartReceipt||0)+1;
         const receipt={id:crypto.randomUUID(),type:'Mart',date:b.date,name:'Cash sale',movement:'sale',lines,sale,buy:0,opening:0,paid:0,cash:0,tendered:b.tendered,cashier:current.name,receiptNo:number};
-        state.rows.push(receipt);validate(state.rows);
+        state.lastMartReceipt=number;state.rows.push(receipt);validate(state.rows);
         state.revision++;s('ledger').put(state,'station');return receipt;
       }else if(path==='/ledger'){
         assert(lead&&b.revision===state.revision,'Refresh the ledger before saving.');validate(b.rows);
         const old=new Map(state.rows.filter(r=>r.owner).map(r=>[r.id,JSON.stringify(r)]));
         const managed=b.rows.filter(r=>r.owner);
         assert(managed.length===old.size&&managed.every(r=>old.get(r.id)===JSON.stringify(r)),'Keep photo-recorded shifts in the ledger.');
+        state.lastMartReceipt=state.rows.reduce((n,r)=>Math.max(n,Number(r.receiptNo)||0),state.lastMartReceipt||0);
         state.rows=b.rows;
       }else{
         assert(path==='/start'||path==='/close','Unknown operation.');
