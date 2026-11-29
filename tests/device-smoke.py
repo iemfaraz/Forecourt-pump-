@@ -410,6 +410,13 @@ try:
     element('dialog[open] .primary').click()
     wait.until(lambda d:'Low · reorder' in element('#view').text)
     assert 'Expiry' in element('#view').text
+    element('[data-mart-tab="history"]').click()
+    history=element('#martHistoryResults').text
+    assert all(label in history for label in ['Opening inventory','Stock received','M-00001','Expiry','Test water'])
+    Select(element('[data-history="type"]')).select_by_visible_text('Stock received')
+    assert 'Test supplier' in element('#martHistoryResults').text and 'M-00001' not in element('#martHistoryResults').text
+    fill('[data-history="query"]','no such product')
+    assert 'No entries match' in element('#martHistoryResults').text
 
     element('[data-page="7"]').click()
     element('#resetStation').click()
