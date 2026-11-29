@@ -414,7 +414,12 @@ try:
     history=element('#martHistoryResults').text
     assert all(label in history for label in ['Opening inventory','Stock received','M-00001','Expiry','Test water'])
     Select(element('[data-history="type"]')).select_by_visible_text('Stock received')
-    assert 'Test supplier' in element('#martHistoryResults').text and 'M-00001' not in element('#martHistoryResults').text
+    filtered=element('#martHistoryResults').text
+    assert 'Test supplier' in filtered and 'M-00001' not in filtered, filtered
+    driver.execute_script("const el=document.querySelector('[data-history=to]');el.value='2000-01-01';el.dispatchEvent(new Event('change',{bubbles:true}))")
+    assert 'No entries match' in element('#martHistoryResults').text
+    driver.execute_script("const el=document.querySelector('[data-history=to]');el.value='';el.dispatchEvent(new Event('change',{bubbles:true}))")
+    assert 'Test supplier' in element('#martHistoryResults').text
     fill('[data-history="query"]','no such product')
     assert 'No entries match' in element('#martHistoryResults').text
 
