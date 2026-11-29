@@ -43,6 +43,13 @@ try:
     fill('dialog [name=confirm]', password)
     element('dialog .primary').click()
     element('[data-page="7"]').click()
+    element('#configureWhatsApp').click()
+    fill('dialog[open] [name=stationPhone]', 'bad-number')
+    element('dialog[open] .primary').click()
+    assert 'country code' in element('dialog[open] .err').text
+    fill('dialog[open] [name=stationPhone]', '0300 1234567')
+    element('dialog[open] .primary').click()
+    assert element('a[href="https://wa.me/923001234567"]').text=='Test station chat'
     element('#manage').click()
     element('#add').click()
     fill('dialog[open] [name=name]', 'Test clerk')
@@ -283,6 +290,9 @@ try:
     element('dialog[open] .primary').click()
     wait.until(lambda d:'1,000' in element('#customerStatement').text)
     assert len(driver.find_elements(By.CSS_SELECTOR,'#customerStatement tbody tr'))==2
+    element('#whatsAppCredit').click()
+    assert 'Station WhatsApp: https://wa.me/923001234567' in element('dialog[open] pre').text
+    element('dialog[open] button').click()
     element('#whatsAppPdf').click()
     link=element('dialog[open] [data-download]')
     assert link.get_attribute('download').endswith('.pdf')
