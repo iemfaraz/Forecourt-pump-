@@ -362,16 +362,41 @@ try:
     fill('[data-qty]', '2')
     element('dialog[open] .primary').click()
     wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR,'dialog[open]')))
+    element('[data-page="8"]').click()
     element('#add').click()
+    fill('dialog[open] [name=name]', 'Mart cashier')
+    fill('dialog[open] [name=login]', 'mart-clerk')
+    Select(element('dialog[open] [name=role]')).select_by_visible_text('Mart salesperson')
+    fill('dialog[open] [name=password]', password)
+    fill('dialog[open] [name=confirm]', password)
+    element('dialog[open] .primary').click()
+    wait.until(lambda d:'mart-clerk' in element('#view').text)
+    element('#account').click()
+    sign_in('mart-clerk', password)
+    assert element('#nav').text=='Mart'
+    assert driver.execute_async_script("""const done=arguments[0];Promise.all(['/users','/start','/ledger'].map(p=>DeviceStation.api(p,{}).then(()=>false,()=>true))).then(done)""")==[True]*3
+    fill('[name=scan]', 'est wat')
+    element('[data-match]').click()
     element('[name=scan]').send_keys(code, Keys.ENTER)
     fill('[data-qty]', '6')
-    element('dialog[open] .primary').click()
-    wait.until(lambda d:'Insufficient stock' in element('dialog[open] .err').text)
+    element('#martCheckoutPanel .primary').click()
+    wait.until(lambda d:'Insufficient stock' in element('#martCheckoutPanel .err').text)
     fill('[data-qty]', '2')
-    fill('dialog[open] [name=tendered]', '200')
+    fill('[name=tendered]', '200')
     assert '40' in element('[data-change]').text
+    element('#martCheckoutPanel .primary').click()
+    assert 'M-00001' in element('dialog[open]').text
+    Select(element('dialog[open] select')).select_by_visible_text('58 mm roll')
     element('dialog[open] .primary').click()
-    wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR,'dialog[open]')))
+    assert driver.execute_script("return document.querySelector('dialog[open] iframe').contentDocument.title")=='Mart receipt M-00001'
+    element('dialog[open] button').click()
+    element('[data-mart-tab="inventory"]').click()
+    element('[data-receipt]').click()
+    assert 'M-00001' in element('dialog[open]').text
+    element('dialog[open] button').click()
+    element('#account').click()
+    sign_in('admin',newpass)
+    element('[data-page="3"]').click()
     product=next(row for row in driver.find_elements(By.CSS_SELECTOR,'#view tbody tr') if 'Test water' in row.text)
     assert product.find_elements(By.TAG_NAME,'td')[2].text=='3'
     assert 'Cash sale' in element('#view').text and '160' in element('#view').text
@@ -403,4 +428,3 @@ try:
 finally:
     driver.quit()
     server.shutdown()
-
