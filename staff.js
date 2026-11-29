@@ -39,7 +39,7 @@ async function lock(){
       }catch(err){f.querySelector('.err').textContent=err.message}finally{btn.disabled=false}};
   }catch{access.textContent='Browser storage is unavailable. Open this page in a normal browser window with site data enabled.'}
 }
-async function refresh(first=false){let s=await api('/state');applyStationName(s.stationName);staffUser=s.user;version=s.revision;rows=s.rows;if(!isSales()&&!isMartStaff())accountList=await api('/users');if(first)progressOwner='';if(first)page=isSales()?1:0;if(isSales())page=1;if(isMartStaff())page=3;if(first)martPane=isMartStaff()?'sale':'inventory';access.hidden=true;main.hidden=false;$('account').hidden=false;$('account').textContent='Sign out';$('identity').textContent=staffUser.name+' · '+roleLabel(staffUser.role);document.querySelector('footer').textContent='PKR · Litres · Saved on this station computer';render()}
+async function refresh(first=false){let s=await api('/state');applyStationName(s.stationName);staffUser=s.user;version=s.revision;rows=s.rows;if(!isSales()&&!isMartStaff())accountList=await api('/users');if(first)progressOwner='';if(first)page=isSales()?1:0;if(isSales())page=1;if(isMartStaff())page=3;if(first){const openSale=location.hash==='#mart-sale'&&!isSales();martPane=isMartStaff()||openSale?'sale':'inventory';if(openSale)page=3;}access.hidden=true;main.hidden=false;$('account').hidden=false;$('account').textContent='Sign out';$('identity').textContent=staffUser.name+' · '+roleLabel(staffUser.role);document.querySelector('footer').textContent='PKR · Litres · Saved on this station computer';render()}
 async function staffSave(next){await api('/ledger',{revision:version,rows:next});await refresh()}
 $('account').onclick=async()=>{await api('/logout',{});await lock()};
 
