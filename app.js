@@ -112,10 +112,21 @@ function relayOrigin(value){
   if(url.protocol!=='https:'||!url.hostname.endsWith('.app.github.dev')||url.port||url.username||url.password||url.search||url.hash||url.pathname!=='/')throw Error('Enter the HTTPS root address of your private Codespaces port.');
   return url.origin;
 }
+const stationPhoneKey=waSettingKey+':phone';
+function whatsappDigits(value){
+  let n=String(value||'').trim().replace(/[\s()-]/g,'').replace(/^\+/,'').replace(/^00/,'');
+  if(/^03\d{9}$/.test(n))n='92'+n.slice(1);
+  return /^[1-9]\d{7,14}$/.test(n)?n:'';
+}
+function stationWhatsApp(){return whatsappDigits(localStorage.getItem(stationPhoneKey))}
 function configureWhatsApp(){
-  const fields='<p>Customer profiles can always open WhatsApp with a draft. To use your station’s WhatsApp Business API sender, enter its private GitHub Codespaces address. Leave blank to configure later.</p><label>Business sender URL (optional)<input type="url" name="relay" placeholder="https://…-3100.app.github.dev" value="'+E(businessRelay())+'"></label><a href="https://github.com/iemfaraz/Forecourt-pump-/blob/main/WHATSAPP.md" target="_blank" rel="noopener noreferrer">Business sender setup guide</a>';
-  dialog('WhatsApp integration',fields,'Save settings',async b=>{
+  const fields='<label class="wide">Station WhatsApp number<input type="tel" name="stationPhone" autocomplete="tel" placeholder="+92 300 1234567" value="'+E(stationWhatsApp()?'+'+stationWhatsApp():'')+'"></label><p class="wide">Include the country code, or enter a Pakistani mobile number starting with 03. Credit messages include this number for replies. Open WhatsApp with your station account to send them. Clear the field to remove the number.</p>'+
+    '<details class="wide"><summary>Advanced · Business API sender</summary><label>Private Codespaces URL<input type="url" name="relay" placeholder="https://…-3100.app.github.dev" value="'+E(businessRelay())+'"></label><a href="https://github.com/iemfaraz/Forecourt-pump-/blob/main/WHATSAPP.md" target="_blank" rel="noopener noreferrer">Business sender setup guide</a></details>';
+  dialog('Station WhatsApp',fields,'Save settings',async b=>{
+    const phone=whatsappDigits(b.stationPhone);
+    if(b.stationPhone.trim()&&!phone)throw Error('Enter a WhatsApp number with country code, for example +92 300 1234567.');
     const url=relayOrigin(b.relay);
+    if(phone)localStorage.setItem(stationPhoneKey,phone);else localStorage.removeItem(stationPhoneKey);
     if(url)localStorage.setItem(waSettingKey,url);else localStorage.removeItem(waSettingKey);
     render();
   });
@@ -123,9 +134,8 @@ function configureWhatsApp(){
 function customerWhatsApp(pdf=false){
   const person=get('Customer').find(p=>p.id===selectedCustomer);
   if(!person)return;
-  let number=(person.phone||'').trim().replace(/[\s()-]/g,'').replace(/^\+/,'').replace(/^00/,'');
-  if(/^03\d{9}$/.test(number))number='92'+number.slice(1);
-  if(!/^[1-9]\d{7,14}$/.test(number)){
+  const number=whatsappDigits(person.phone);
+  if(!number){
     alert('Add the customer’s WhatsApp phone number with country code in Edit profile first.');
     show('Customer',person);return;
   }
@@ -147,7 +157,7 @@ function customerWhatsApp(pdf=false){
   const credit=sum(current,r=>r.buy),paid=sum(current,r=>r.paid);
   const values=[$('stationBrand').textContent,person.name,day,...[opening,credit,paid,opening+credit-paid].map(fmt)];
   const slip=creditSlip(person,day,activity);
-  const message=[values[0],'CUSTOMER CREDIT SLIP · '+slip.ref,'Customer: '+person.name,'Date: '+day,'','Opening balance today: PKR '+values[3],'Credit added today: PKR '+values[4],'Paid today: PKR '+values[5],'','Total credit issued: PKR '+fmt(slip.credit),'Total paid: PKR '+fmt(slip.paid),slip.label+': PKR '+fmt(Math.abs(slip.balance))].join('\n');
+  const message=[values[0],'CUSTOMER CREDIT SLIP · '+slip.ref,'Customer: '+person.name,'Date: '+day,'','Opening balance today: PKR '+values[3],'Credit added today: PKR '+values[4],'Paid today: PKR '+values[5],'','Total credit issued: PKR '+fmt(slip.credit),'Total paid: PKR '+fmt(slip.paid),slip.label+': PKR '+fmt(Math.abs(slip.balance)),...(stationWhatsApp()?['','Station WhatsApp: https://wa.me/'+stationWhatsApp()]:[])].join('\n');
   const chat='https://wa.me/'+number+'?text='+encodeURIComponent(message);
   const actions=document.createElement('dialog');
   actions.innerHTML='<h2>WhatsApp credit update</h2><p>To '+E(person.name)+' · +'+E(number)+'</p><pre style="white-space:pre-wrap">'+E(message)+'</pre><div class="actions"><button class="btn" type="button">Close</button><a class="btn primary" target="_blank" rel="noopener noreferrer" href="'+E(chat)+'">Open in WhatsApp</a></div>';
