@@ -45,9 +45,34 @@ function martMove(movement,name,lines,paid=0){
   return {id:crypto.randomUUID(),type:'Mart',date:date(),name,movement,lines,sale:movement==='sale'?total:0,buy:movement==='receipt'?total:0,opening:movement==='opening'?total:0,paid,cash:0};
 }
 let martPane='inventory';
+function martHistory(){
+  const types=isMartStaff()?[['sale','Sale']]:[['sale','Sale'],['receipt','Stock received'],['opening','Opening inventory'],['count','Stock adjustment'],['ledger','Ledger entry']];
+  const filters='<div class="actions mart-tools"><label>From<input type="date" data-history="from"></label><label>Through<input type="date" data-history="to"></label><label>Activity<select data-history="type"><option value="">All activities</option>'+types.map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join('')+'</select></label><label>Search history<input type="search" data-history="query" placeholder="Product, receipt or name"></label></div>';
+  return panel(isMartStaff()?'Sales history':'Mart history',filters+'<div id="martHistoryResults"></div>');
+}
+function drawMartHistory(){
+  const output=$('martHistoryResults');if(!output)return;
+  const field=key=>document.querySelector('[data-history="'+key+'"]').value;
+  const from=field('from'),to=field('to'),type=field('type'),q=field('query').trim().toLowerCase();
+  if(from&&to&&from>to){output.textContent='Choose an end date on or after the start date.';return}
+  const labels={sale:'Sale',receipt:'Stock received',opening:'Opening inventory',count:'Stock adjustment',ledger:'Ledger entry'};
+  const results=[];
+  const entries=rows.filter(r=>r.type==='Mart'||r.type==='Mart count').reverse().sort((a,b)=>b.date.localeCompare(a.date));
+  for(const r of entries){
+    const kind=r.type==='Mart count'?'count':r.movement||'ledger';
+    if((isMartStaff()&&kind!=='sale')||(type&&type!==kind)||(from&&r.date<from)||(to&&r.date>to))continue;
+    const ref=kind==='sale'?receiptNumber(r):'',who=r.cashier||r.actor||(kind==='receipt'||kind==='ledger'?r.name:'');
+    const items=(r.lines||[]).map(l=>l.name+' × '+fmt(kind==='count'?l.after-l.before:l.qty));
+    if(q&&![r.date,labels[kind],ref,who,r.reason,...items].join(' ').toLowerCase().includes(q))continue;
+    const amount=kind==='count'?'—':kind==='ledger'?'Sale '+fmt(r.sale)+' / purchase '+fmt(r.buy)+' / paid '+fmt(r.paid):fmt(r.sale||r.buy||r.opening||0);
+    results.push([E(r.date),E(labels[kind])+(r.reason?' · '+E(r.reason):''),E(who||'—'),items.length?items.map(E).join('<br>'):'—',amount,r.lines&&kind!=='count'?'<button data-receipt="'+E(r.id)+'">'+E(ref||'View details')+'</button>':'—']);
+  }
+  output.innerHTML=table(['Business date','Activity','Cashier / supplier / staff','Products × units','Amount · PKR','Receipt / details'],results,'No entries match these dates and filters.');
+}
+document.addEventListener('input',e=>{if(e.target.dataset.history)drawMartHistory()});
 function openMartTab(name){if(martPane===name)return;martPane=name;render()}
 function martTabs(){
-  const buttons=[['sale','New sale'],['inventory',isMartStaff()?'Receipts':'Inventory & receipts']];
+  const buttons=[['sale','New sale'],['inventory',isMartStaff()?'Receipts':'Inventory & receipts'],['history',isMartStaff()?'Sales history':'Mart history']];
   return '<div class="actions" aria-label="Mart sections">'+buttons.map(([key,label])=>'<button class="btn '+(martPane===key?'primary':'')+'" data-mart-tab="'+key+'" aria-pressed="'+(martPane===key)+'">'+label+'</button>').join(' ')+'</div>';
 }
 function receiptNumber(r){
@@ -62,8 +87,14 @@ function martReceipts(){
 }
 function martView(d,p){
   const products=martItems(),stock=martStock(rows,date()),entries=get('Mart').filter(r=>r.date===date());
+  const lastSupply=new Map(),lastSale=new Map();
+  for(const r of get('Mart')){
+    if(!r.lines||r.date>date()||!['receipt','sale'].includes(r.movement))continue;
+    const latest=r.movement==='receipt'?lastSupply:lastSale;
+    for(const l of r.lines)if(!latest.has(l.item)||latest.get(l.item)<r.date)latest.set(l.item,r.date);
+  }
   return '<div class="cards">'+card('Sales · PKR',fmt(d.mart))+card('Units on hand',fmt(sum(products,r=>stock.get(r.id)||0)))+card('Products',fmt(products.length))+card('Mart cash · PKR',fmt(p.martcash))+'</div>'+
-    panel('Inventory','<div class="actions mart-tools"><button class="btn" data-mart="product">Add product</button><button class="btn" data-mart="receipt">Receive stock</button><label>Find product<input id="martSearch" type="search" placeholder="Name or barcode"></label></div>'+table(['Product','Barcode / QR value','On hand','Unit cost · PKR','Sale price · PKR','Stock status',''],products.map(r=>[E(r.name),E(r.code),fmt(stock.get(r.id)||0),fmt(r.cost),fmt(r.price),(stock.get(r.id)||0)===0?'Out of stock':(stock.get(r.id)||0)<=r.reorder?'Low · reorder':'In stock','<button data-count="'+E(r.id)+'">Adjust stock</button> <button data-product="'+E(r.id)+'">Edit</button> <button data-label="'+E(r.id)+'">Print labels</button>']),'Add a product to begin.'))+
+    panel('Inventory as of '+E(date()),'<div class="actions mart-tools"><button class="btn" data-mart="product">Add product</button><button class="btn" data-mart="receipt">Receive stock</button><label>Find product<input id="martSearch" type="search" placeholder="Name or barcode"></label></div>'+table(['Product','Barcode / QR value','On hand','Unit cost · PKR','Sale price · PKR','Stock status','Last supply','Last sale',''],products.map(r=>[E(r.name),E(r.code),fmt(stock.get(r.id)||0),fmt(r.cost),fmt(r.price),(stock.get(r.id)||0)===0?'Out of stock':(stock.get(r.id)||0)<=r.reorder?'Low · reorder':'In stock',E(lastSupply.get(r.id)||'—'),E(lastSale.get(r.id)||'—'),'<button data-count="'+E(r.id)+'">Adjust stock</button> <button data-product="'+E(r.id)+'">Edit</button> <button data-label="'+E(r.id)+'">Print labels</button>']),'Add a product to begin.'))+
     panel('Transactions · '+E(date()),table(['Description','Items','Sales · PKR','Purchases · PKR','Paid · PKR',''],entries.map(r=>[E(r.name)+(r.movement==='sale'?' · '+E(receiptNumber(r)):''),r.lines?fmt(sum(r.lines,l=>l.qty)):'—',fmt(r.sale),fmt(r.buy),fmt(r.paid),r.lines?'<button data-receipt="'+E(r.id)+'">View details</button>':edit(r)]),'No transactions on this date.')+'<button class="btn" data-mart="legacy">Add ledger adjustment</button>')+
     panel('Stock adjustments · '+E(date()),table(['Product','Reason','Before','After','Change','Recorded by'],get('Mart count').filter(r=>r.date===date()).map(r=>{const l=r.lines[0];return [E(l.name),E(r.reason),fmt(l.before),fmt(l.after),fmt(martDelta(r,l)),E(r.actor)]}),'No stock adjustments on this date.'))+
     panel('Supplier balances',table(['Supplier','Remaining PKR'],groups(get('Mart').filter(r=>r.date<=date()&&(r.buy||r.paid)),r=>r.buy-r.paid),'No balances recorded.'));
