@@ -1,7 +1,7 @@
 'use strict';
 const scope=self.registration.scope;
 const prefix='forecourt-shell:'+scope+':';
-const cacheName=prefix+'mart-pos-3';
+const cacheName=prefix+'mart-pos-4';
 const index=new URL('index.html',scope).href;
 const scripts=['device-store.js','credit-pdf.js','app.js','staff.js','mart.js','mart-codes.js'];
 const paths=new Set(scripts.map(name=>new URL(name,scope).pathname));
@@ -31,7 +31,7 @@ self.addEventListener('fetch',event=>{
   if(request.method!=='GET'||url.origin!==self.location.origin)return;
   if(request.mode==='navigate'&&(url.pathname===new URL(scope).pathname||url.pathname===new URL(index).pathname)){
     event.respondWith((async()=>{
-      try{const live=await fetch(request);if(live.ok)return live;}catch{}
+      try{const live=await fetch(request,{cache:'no-cache'});if(live.ok)return live;}catch{}
       return (await (await caches.open(cacheName)).match(index))||Response.error();
     })());
   }else if(paths.has(url.pathname)){
