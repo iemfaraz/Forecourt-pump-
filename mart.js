@@ -2,6 +2,7 @@
 const martMoney=n=>Math.round((n+Number.EPSILON)*100)/100;
 const martCode=()=> 'M'+crypto.randomUUID().replaceAll('-','').slice(0,12).toUpperCase();
 const martItems=()=>get('Mart item').sort((a,b)=>a.name.localeCompare(b.name));
+const martNetSale=r=>r.sale-(r.refund||0);
 function martDelta(r,l){return r.type==='Mart count'?l.after-l.before:r.movement==='sale'?-l.qty:l.qty}
 function martStock(all,day){
   const stock=new Map();
@@ -18,6 +19,20 @@ function validateMart(all){
     if(p.reorder!==undefined&&(!Number.isSafeInteger(p.reorder)||p.reorder<0))throw Error('Invalid reorder level.');
     codes.add(p.code);
   }
+  const sales=new Map(all.filter(r=>r.type==='Mart'&&r.movement==='sale').map(r=>[r.id,r]));
+  const returned=new Map();
+  for(const refund of all.filter(r=>r.type==='Mart'&&r.movement==='refund')){
+    const original=sales.get(refund.saleId);
+    if(!original||refund.date<original.date)throw Error('Keep the original sale and date each refund on or after the sale.');
+    if(!returned.has(original.id))returned.set(original.id,new Map());
+    const quantities=returned.get(original.id);
+    for(const l of refund.lines){
+      const source=original.lines.find(x=>x.item===l.item);
+      const qty=(quantities.get(l.item)||0)+l.qty;
+      if(!source||l.price!==source.price||qty>source.qty)throw Error('Refunds must match the original price and quantity still available to return.');
+      quantities.set(l.item,qty);
+    }
+  }
   const moves=all.filter(r=>r.type==='Mart count'||r.type==='Mart'&&r.lines!==undefined).sort((a,b)=>a.date.localeCompare(b.date)||Number(martDelta(a,a.lines?.[0]||{})<0)-Number(martDelta(b,b.lines?.[0]||{})<0));
   for(const r of moves){
     if(r.type==='Mart count'){
@@ -28,7 +43,7 @@ function validateMart(all){
       onHand.set(l.item,qty);continue;
     }
     if(r.tendered!==undefined&&(!Number.isFinite(r.tendered)||r.tendered<r.sale))throw Error('Cash received must cover the sale.');
-    if(!['sale','receipt','opening'].includes(r.movement)||!Array.isArray(r.lines)||!r.lines.length)throw Error('Invalid mart stock transaction.');
+    if(!['sale','receipt','opening','refund'].includes(r.movement)||!Array.isArray(r.lines)||!r.lines.length)throw Error('Invalid mart stock transaction.');
     let total=0;
     for(const l of r.lines){
       if(!ids.has(l.item)||!Number.isSafeInteger(l.qty)||l.qty<=0||!Number.isFinite(l.price)||l.price<0)throw Error('Check the item, quantity and price.');
@@ -37,7 +52,7 @@ function validateMart(all){
       if(qty<0)throw Error('Insufficient stock for '+l.name+' on '+r.date+'.');
       onHand.set(l.item,qty);
     }
-    if(martMoney(total)!==r[r.movement==='sale'?'sale':r.movement==='receipt'?'buy':'opening'])throw Error('The mart total does not match its items.');
+    if(martMoney(total)!==r[r.movement==='refund'?'refund':r.movement==='sale'?'sale':r.movement==='receipt'?'buy':'opening'])throw Error('The mart total does not match its items.');
   }
 }
 function martMove(movement,name,lines,paid=0){
@@ -46,7 +61,7 @@ function martMove(movement,name,lines,paid=0){
 }
 let martPane='inventory';
 function martHistory(){
-  const types=isMartStaff()?[['sale','Sale']]:[['sale','Sale'],['receipt','Stock received'],['opening','Opening inventory'],['count','Stock adjustment'],['ledger','Ledger entry']];
+  const types=isMartStaff()?[['sale','Sale']]:[['sale','Sale'],['refund','Customer refund'],['receipt','Stock received'],['opening','Opening inventory'],['count','Stock adjustment'],['ledger','Ledger entry']];
   const filters='<div class="actions mart-tools"><label>From<input type="date" data-history="from"></label><label>Through<input type="date" data-history="to"></label><label>Activity<select data-history="type"><option value="">All activities</option>'+types.map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join('')+'</select></label><label>Search history<input type="search" data-history="query" placeholder="Product, receipt or name"></label></div>';
   return panel(isMartStaff()?'Sales history':'Mart history',filters+'<div id="martHistoryResults"></div>');
 }
@@ -55,17 +70,17 @@ function drawMartHistory(){
   const field=key=>document.querySelector('[data-history="'+key+'"]').value;
   const from=field('from'),to=field('to'),type=field('type'),q=field('query').trim().toLowerCase();
   if(from&&to&&from>to){output.textContent='Choose an end date on or after the start date.';return}
-  const labels={sale:'Sale',receipt:'Stock received',opening:'Opening inventory',count:'Stock adjustment',ledger:'Ledger entry'};
+  const labels={sale:'Sale',refund:'Customer refund',receipt:'Stock received',opening:'Opening inventory',count:'Stock adjustment',ledger:'Ledger entry'};
   const results=[];
   const entries=rows.filter(r=>r.type==='Mart'||r.type==='Mart count').reverse().sort((a,b)=>b.date.localeCompare(a.date));
   for(const r of entries){
     const kind=r.type==='Mart count'?'count':r.movement||'ledger';
     if((isMartStaff()&&kind!=='sale')||(type&&type!==kind)||(from&&r.date<from)||(to&&r.date>to))continue;
-    const ref=kind==='sale'?receiptNumber(r):'',who=r.cashier||r.actor||(kind==='receipt'||kind==='ledger'?r.name:'');
+    const ref=kind==='sale'?receiptNumber(r):kind==='refund'?receiptNumber(get('Mart').find(s=>s.id===r.saleId)):'',who=r.cashier||r.actor||(kind==='receipt'||kind==='ledger'?r.name:'');
     const items=(r.lines||[]).map(l=>l.name+' × '+fmt(kind==='count'?l.after-l.before:l.qty));
     if(q&&![r.date,labels[kind],ref,who,r.reason,...items].join(' ').toLowerCase().includes(q))continue;
-    const amount=kind==='count'?'—':kind==='ledger'?'Sale '+fmt(r.sale)+' / purchase '+fmt(r.buy)+' / paid '+fmt(r.paid):fmt(r.sale||r.buy||r.opening||0);
-    results.push([E(r.date),E(labels[kind])+(r.reason?' · '+E(r.reason):''),E(who||'—'),items.length?items.map(E).join('<br>'):'—',amount,r.lines&&kind!=='count'?'<button data-receipt="'+E(r.id)+'">'+E(ref||'View details')+'</button>':'—']);
+    const amount=kind==='count'?'—':kind==='ledger'?'Sale '+fmt(r.sale)+' / purchase '+fmt(r.buy)+' / paid '+fmt(r.paid):fmt(r.movement==='refund'?-r.refund:r.sale||r.buy||r.opening||0);
+    results.push([E(r.date),E(labels[kind])+(r.reason?' · '+E(r.reason):''),E(who||'—'),items.length?items.map(E).join('<br>'):'—',amount,r.lines&&kind!=='count'?'<button data-receipt="'+E(r.id)+'">'+E(ref||'View details')+'</button>':kind==='count'?'<button data-receipt="'+E(r.id)+'">View adjustment</button>':edit(r)]);
   }
   output.innerHTML=table(['Business date','Activity','Cashier / supplier / staff','Products × units','Amount · PKR','Receipt / details'],results,'No entries match these dates and filters.');
 }
@@ -96,7 +111,7 @@ function martView(d,p){
   }
   return '<div class="cards">'+card('Sales · PKR',fmt(d.mart))+card('Units on hand',fmt(sum(products,r=>stock.get(r.id)||0)))+card('Products',fmt(products.length))+card('Mart cash · PKR',fmt(p.martcash))+'</div>'+
     panel('Inventory as of '+E(date()),'<div class="actions mart-tools"><button class="btn" data-mart="product">Add product</button><button class="btn" data-mart="receipt">Receive stock</button><label>Find product<input id="martSearch" type="search" placeholder="Name or barcode"></label></div>'+table(['Product','Barcode / QR value','On hand','Unit cost · PKR','Sale price · PKR','Stock status','Last supply','Last sale',''],products.map(r=>[E(r.name),E(r.code),fmt(stock.get(r.id)||0),fmt(r.cost),fmt(r.price),(stock.get(r.id)||0)===0?'Out of stock':(stock.get(r.id)||0)<=r.reorder?'Low · reorder':'In stock',E(lastSupply.get(r.id)||'—'),E(lastSale.get(r.id)||'—'),'<button data-count="'+E(r.id)+'">Adjust stock</button> <button data-product="'+E(r.id)+'">Edit</button> <button data-label="'+E(r.id)+'">Print labels</button>']),'Add a product to begin.'))+
-    panel('Transactions · '+E(date()),table(['Description','Items','Sales · PKR','Purchases · PKR','Paid · PKR',''],entries.map(r=>[E(r.name)+(r.movement==='sale'?' · '+E(receiptNumber(r)):''),r.lines?fmt(sum(r.lines,l=>l.qty)):'—',fmt(r.sale),fmt(r.buy),fmt(r.paid),r.lines?'<button data-receipt="'+E(r.id)+'">View details</button>':edit(r)]),'No transactions on this date.')+'<button class="btn" data-mart="legacy">Add ledger adjustment</button>')+
+    panel('Transactions · '+E(date()),table(['Description','Items','Sales · PKR','Purchases · PKR','Paid · PKR',''],entries.map(r=>[E(r.name)+(r.movement==='sale'?' · '+E(receiptNumber(r)):''),r.lines?fmt(sum(r.lines,l=>l.qty)):'—',fmt(martNetSale(r)),fmt(r.buy),fmt(r.paid),r.lines?'<button data-receipt="'+E(r.id)+'">View details</button>':edit(r)]),'No transactions on this date.')+'<button class="btn" data-mart="legacy">Add ledger adjustment</button>')+
     panel('Stock adjustments · '+E(date()),table(['Product','Reason','Before','After','Change','Recorded by'],get('Mart count').filter(r=>r.date===date()).map(r=>{const l=r.lines[0];return [E(l.name),E(r.reason),fmt(l.before),fmt(l.after),fmt(martDelta(r,l)),E(r.actor)]}),'No stock adjustments on this date.'))+
     panel('Supplier balances',table(['Supplier','Remaining PKR'],groups(get('Mart').filter(r=>r.date<=date()&&(r.buy||r.paid)),r=>r.buy-r.paid),'No balances recorded.'));
 }
@@ -225,13 +240,57 @@ function martCheckout(receiving=false,mount){
   };
   draw();scan.focus();
 }
+function martTransactionForm(r,refund=false){
+  if(isMartStaff()||isSales())return;
+  const count=r.type==='Mart count',sale=r.movement==='sale',receipt=r.movement==='receipt';
+  const base=refund?r:get('Mart').find(s=>s.id===r.saleId);
+  const constrained=refund||r.movement==='refund';
+  const original=constrained?base.lines:r.lines;
+  const prior=constrained?get('Mart').filter(t=>t.saleId===base.id&&(refund||t.id!==r.id)):[];
+  const allowance=l=>l.qty-sum(prior,t=>sum(t.lines,x=>x.item===l.item?x.qty:0));
+  const number=(label,name,value,extra='')=>input(label,name,'number','min="0" step="any" value="'+value+'" '+extra);
+  const dateValue=refund?date():r.date;
+  let fields=input(refund?'Refund date':'Business date','date','date','value="'+E(dateValue)+'"'+(constrained?' min="'+E(base.date)+'"':''));
+  if(count){
+    const l=r.lines[0];
+    fields+=number('Counted units (previously '+fmt(l.before)+')','after',l.after)+choices('Reason','reason',['Shelf count','Damage','Expiry','Loss'].map(v=>[v,v]));
+  }else{
+    if(receipt&&!refund)fields+=input('Supplier','supplier','text','value="'+E(r.name)+'"')+number('Amount paid (PKR)','paid',r.paid);
+    if(sale&&!refund)fields+=number('Cash received (PKR)','tendered',r.tendered??r.sale);
+    for(const [i,l] of original.entries()){
+      const qty=refund?0:constrained?(r.lines.find(x=>x.item===l.item)?.qty||0):l.qty;
+      fields+='<fieldset><legend>'+E(l.name)+'</legend>'+number(constrained?'Return units (up to '+allowance(l)+')':'Units (0 to remove)','qty'+i,qty,constrained?'max="'+allowance(l)+'"':'')+(constrained?'<p>Unit refund · PKR '+fmt(l.price)+'</p>':number('Unit price (PKR)','price'+i,l.price))+'</fieldset>';
+    }
+  }
+  const d=dialog(refund?'Refund sale '+E(receiptNumber(r)):'Edit transaction',fields,refund?'Record refund':'Save changes',async b=>{
+    if(!rows.includes(r))throw Error('Reopen the transaction to load its latest details.');
+    let next={...r,date:b.date};
+    if(count){next.lines=[{...r.lines[0],after:+b.after}];next.reason=b.reason}
+    else{
+      const lines=original.map((l,i)=>({...l,qty:+b['qty'+i],price:constrained?l.price:+b['price'+i]})).filter(l=>l.qty>0);
+      if(!lines.length)throw Error('Enter a quantity for at least one product.');
+      const total=martMoney(sum(lines,l=>martMoney(l.qty*l.price)));
+      if(refund)next={type:'Mart',id:crypto.randomUUID(),date:b.date,name:'Customer refund',movement:'refund',saleId:r.id,cashier:staffUser.name,sale:0,buy:0,paid:0,opening:0,cash:0};
+      next.lines=lines;
+      if(constrained)next.refund=total;
+      else if(sale){next.sale=total;next.tendered=+b.tendered}
+      else if(receipt){next.name=b.supplier.trim();next.buy=total;next.paid=+b.paid;if(next.paid>total)throw Error('Payment exceeds this purchase.')}
+      else next.opening=total;
+    }
+    await save(refund?[...rows,next]:rows.map(x=>x.id===r.id?next:x));
+  });
+  if(count)d.querySelector('[name=reason]').value=r.reason;
+}
 function martDetails(r){
-  const d=document.createElement('dialog');d.innerHTML='<h2>'+E(r.name)+'</h2><p>'+E(r.date)+'</p>'+table(['Product','Qty','Unit PKR','Total PKR'],r.lines.map(l=>[E(l.name),fmt(l.qty),fmt(l.price),fmt(martMoney(l.qty*l.price))]))+'<p>Total · PKR '+fmt(r.sale||r.buy||r.opening)+'</p><button class="btn">Close</button>';
+  r=rows.find(row=>row.id===r.id)||r;
+  const d=document.createElement('dialog');d.innerHTML='<h2>'+E(r.name)+'</h2><p>'+E(r.date)+'</p>'+(r.movement==='refund'?'<p>Original receipt '+E(receiptNumber(get('Mart').find(x=>x.id===r.saleId)))+'</p>':'')+(r.type==='Mart count'?table(['Product','Before','After','Reason'],r.lines.map(l=>[E(l.name),fmt(l.before),fmt(l.after),E(r.reason)])):table(['Product','Qty','Unit PKR','Total PKR'],r.lines.map(l=>[E(l.name),fmt(l.qty),fmt(l.price),fmt(martMoney(l.qty*l.price))]))+'<p>Total · PKR '+fmt(r.refund||r.sale||r.buy||r.opening)+'</p>')+'<button class="btn">Close</button>';
   document.body.append(d);d.onclose=()=>d.remove();d.querySelector('button').onclick=()=>d.close();
   if(r.movement==='sale'){
     const title=d.querySelector('h2');title.textContent=$('stationBrand').textContent+' · Sales receipt';
     title.insertAdjacentHTML('afterend','<p>Receipt '+E(receiptNumber(r))+'<br>'+E(r.cashier||'')+'</p>');
     if(r.tendered!==undefined)d.querySelector('button').insertAdjacentHTML('beforebegin','<p>Cash received · PKR '+fmt(r.tendered)+'<br>Change · PKR '+fmt(martMoney(r.tendered-r.sale))+'</p>');
+    const refunds=get('Mart').filter(x=>x.movement==='refund'&&x.saleId===r.id);
+    if(refunds.length)d.querySelector('button').insertAdjacentHTML('beforebegin','<p>Refunded · PKR '+fmt(sum(refunds,x=>x.refund))+'<br>Net sale · PKR '+fmt(martMoney(r.sale-sum(refunds,x=>x.refund)))+'</p>');
     const paper=document.createElement('label');paper.textContent='Printer paper ';
     paper.innerHTML+='<select><option value="72">80 mm roll</option><option value="48">58 mm roll</option><option value="175">Standard sheet</option></select>';
     d.append(paper);
@@ -241,6 +300,19 @@ function martDetails(r){
       for(const node of d.children)if(!node.matches('button,iframe,label'))doc.body.append(doc.importNode(node,true));
       frame.contentWindow.focus();frame.contentWindow.print();
     };
+  }
+  if(!isMartStaff()&&!isSales()){
+    const editButton=document.createElement('button'),remove=document.createElement('button');
+    for(const b of [editButton,remove]){b.className='btn';d.append(b)}
+    editButton.dataset.editMart='';editButton.textContent='Edit transaction';editButton.onclick=()=>{d.close();martTransactionForm(r)};
+    remove.dataset.deleteMart='';remove.textContent='Delete transaction';remove.onclick=async()=>{
+      if(!confirm('Permanently delete this transaction and recalculate stock and cash?'))return;
+      try{if(!rows.includes(r))throw Error('Reopen this transaction before deleting it.');await save(rows.filter(x=>x.id!==r.id));d.close()}catch(err){alert(err.message)}
+    };
+    if(r.movement==='sale'){
+      const btn=document.createElement('button');btn.className='btn';btn.dataset.returnMart='';btn.textContent='Refund items';d.append(btn);
+      btn.onclick=()=>{d.close();martTransactionForm(r,true)};
+    }
   }
   d.showModal();
 }
@@ -255,7 +327,7 @@ document.addEventListener('click',e=>{
   if(el.dataset.count)martCount(get('Mart item').find(p=>p.id===el.dataset.count));
   if(el.dataset.product)martProduct(get('Mart item').find(r=>r.id===el.dataset.product));
   if(el.dataset.label)martLabels(get('Mart item').find(r=>r.id===el.dataset.label));
-  if(el.dataset.receipt)martDetails(get('Mart').find(r=>r.id===el.dataset.receipt));
+  if(el.dataset.receipt)martDetails(rows.find(r=>r.id===el.dataset.receipt));
 });
 document.addEventListener('input',e=>{if(e.target.id==='martSearch'){
   const q=e.target.value.toLowerCase();for(const row of e.target.closest('section').querySelectorAll('tbody tr'))row.hidden=!row.textContent.toLowerCase().includes(q);
