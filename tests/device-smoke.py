@@ -420,6 +420,27 @@ try:
     assert 'No entries match' in element('#martHistoryResults').text
     driver.execute_script("const el=document.querySelector('[data-history=to]');el.value='';el.dispatchEvent(new Event('change',{bubbles:true}))")
     assert 'Test supplier' in element('#martHistoryResults').text
+    Select(element('[data-history="type"]')).select_by_visible_text('Sale')
+    element('#martHistoryResults [data-receipt]').click()
+    element('[data-return-mart]').click()
+    fill('dialog[open] [name=qty0]', '1')
+    element('dialog[open] .primary').click()
+    wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR,'dialog[open]')))
+    Select(element('[data-history="type"]')).select_by_visible_text('Customer refund')
+    assert 'M-00001' in element('#martHistoryResults').text and '-80' in element('#martHistoryResults').text
+    assert driver.execute_script("return stats(rows).mart===80 && martStock(rows,date()).get(martItems()[0].id)===3")
+    element('#martHistoryResults [data-receipt]').click()
+    element('[data-edit-mart]').click()
+    fill('dialog[open] [name=qty0]', '2')
+    element('dialog[open] .primary').click()
+    wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR,'dialog[open]')))
+    assert driver.execute_script("return stats(rows).mart===0 && martStock(rows,date()).get(martItems()[0].id)===4")
+    Select(element('[data-history="type"]')).select_by_visible_text('Customer refund')
+    element('#martHistoryResults [data-receipt]').click()
+    element('[data-delete-mart]').click()
+    driver.switch_to.alert.accept()
+    wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR,'dialog[open]')))
+    assert driver.execute_script("return stats(rows).mart===160 && martStock(rows,date()).get(martItems()[0].id)===2")
     fill('[data-history="query"]','no such product')
     assert 'No entries match' in element('#martHistoryResults').text
 
