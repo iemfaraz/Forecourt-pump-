@@ -69,7 +69,8 @@ function drawMartHistory(){
   }
   output.innerHTML=table(['Business date','Activity','Cashier / supplier / staff','Products × units','Amount · PKR','Receipt / details'],results,'No entries match these dates and filters.');
 }
-document.addEventListener('input',e=>{if(e.target.dataset.history)drawMartHistory()});
+document.addEventListener('input',e=>{if(e.target.dataset.history==='query')drawMartHistory()});
+document.addEventListener('change',e=>{if(e.target.dataset.history&&e.target.dataset.history!=='query')drawMartHistory()});
 function openMartTab(name){if(martPane===name)return;martPane=name;render()}
 function martTabs(){
   const buttons=[['sale','New sale'],['inventory',isMartStaff()?'Receipts':'Inventory & receipts'],['history',isMartStaff()?'Sales history':'Mart history']];
